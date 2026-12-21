@@ -1,6 +1,6 @@
 /* CONFIGURACIÓ SUPABASE: posa la URL i la clau pública del teu projecte. */
-const SUPABASE_URL = "POSA_AQUI_LA_URL_DE_SUPABASE_ANTONIO_FRUITS";
-const SUPABASE_ANON_KEY = "POSA_AQUI_LA_CLAU_PUBLICA_ANON_DE_SUPABASE";
+const SUPABASE_URL = "https://gwruerdncotpqjgubzsm.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_T1QAY5lLN_eXs4snF4vQoA_WkcOYV0i";
 
 const isConfigured = SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("POSA_AQUI") && !SUPABASE_ANON_KEY.includes("POSA_AQUI") && !SUPABASE_ANON_KEY.startsWith("sb_secret_");
 const db = isConfigured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
