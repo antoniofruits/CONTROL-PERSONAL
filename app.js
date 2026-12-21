@@ -1,18 +1,20 @@
 /* CONFIGURACIÓ SUPABASE: posa la URL i la clau pública del teu projecte. */
-const SUPABASE_URL = "https://gwruerdncotpqjgubzsm.supabase.co";
-const SUPABASE_ANON_KEY = "sb_publishable_T1QAY5lLN_eXs4snF4vQoA_WkcOYV0i";
+const SUPABASE_URL = "POSA_AQUI_LA_URL_DE_SUPABASE_ANTONIO_FRUITS";
+const SUPABASE_ANON_KEY = "POSA_AQUI_LA_CLAU_PUBLICA_ANON_DE_SUPABASE";
 
 const isConfigured = SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("POSA_AQUI") && !SUPABASE_ANON_KEY.includes("POSA_AQUI") && !SUPABASE_ANON_KEY.startsWith("sb_secret_");
 const db = isConfigured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 
-const ids = ["employeeCode","toggleCodeBtn","entryBtn","exitBtn","resultCard","resultIcon","resultTitle","resultText","connectionDot","connectionText","currentDate","currentTime","adminEmail","adminPassword","adminLoginBtn","adminLogin","adminPanel","adminUser","recordsBody","employeesBody","refreshBtn","exportBtn","exportSummaryBtn","logoutBtn","employeeSearch","employeeFilter","monthFilter","dayFilter","typeFilter","clearFiltersBtn","recordCount","employeeForm","editingEmployeeId","employeeName","employeeAdminCode","employeeActive","saveEmployeeBtn","cancelEditEmployeeBtn","employeeListSearch","employeeSort","employeeCount","employeeMonthSummary","summaryPlaceholder","summaryContent","summaryEmployeeName","summaryMonthLabel","summaryTotalHours","summaryWorkedDays","workCalendar","dailySummaryBody","bulkProgress","bulkProgressTitle","bulkProgressText","cancelBulkBtn","punchEditorCategory","punchEditorForm","editPunchEmployee","editPunchDate","editPunchEntry1","editPunchExit1","editPunchEntry2","editPunchExit2","editPunchHours","editPunchReason","loadPunchDayBtn","savePunchDayBtn","clearPunchDayBtn","batchStartDate","batchEndDate","batchEntry1","batchExit1","batchEntry2","batchExit2","batchReason","createBatchDaysBtn","weekdayPicker","employeeDocument","workerPortalDetails","workerPortalLogin","workerPortalCode","workerPortalMonth","workerPortalBtn","workerPortalPanel","workerPortalName","workerPortalMonthLabel","workerPortalHours","workerPortalDays","workerPortalCalendar","workerPortalRecords","workerPortalCloseBtn","batchAllActive","autoPunchStatus","autoPunchEnabled","autoPunchMode","autoPunchEntry1","autoPunchExit1","autoPunchEntry2","autoPunchExit2","saveAutoPunchBtn","notificationBtn","editCalendarMonth","editPunchCalendar","editSelectedDate","editFullDayBtn","editHalfDayBtn","editPunchExit1Label","editPunchEntry2Label","editPunchExit2Label"];
+const ids = ["companySelect","adminCompanyBadge","workerPortalCompany","employeeCode","toggleCodeBtn","entryBtn","exitBtn","resultCard","resultIcon","resultTitle","resultText","connectionDot","connectionText","currentDate","currentTime","adminEmail","adminPassword","adminLoginBtn","adminLogin","adminPanel","adminUser","recordsBody","employeesBody","refreshBtn","exportBtn","exportSummaryBtn","logoutBtn","employeeSearch","employeeFilter","monthFilter","dayFilter","typeFilter","clearFiltersBtn","recordCount","employeeForm","editingEmployeeId","employeeName","employeeAdminCode","employeeActive","saveEmployeeBtn","cancelEditEmployeeBtn","employeeListSearch","employeeSort","employeeCount","employeeMonthSummary","summaryPlaceholder","summaryContent","summaryEmployeeName","summaryMonthLabel","summaryTotalHours","summaryWorkedDays","workCalendar","dailySummaryBody","bulkProgress","bulkProgressTitle","bulkProgressText","cancelBulkBtn","punchEditorCategory","punchEditorForm","editPunchEmployee","editPunchDate","editPunchEntry1","editPunchExit1","editPunchEntry2","editPunchExit2","editPunchHours","editPunchReason","loadPunchDayBtn","savePunchDayBtn","clearPunchDayBtn","batchStartDate","batchEndDate","batchEntry1","batchExit1","batchEntry2","batchExit2","batchReason","createBatchDaysBtn","weekdayPicker","employeeDocument","workerPortalDetails","workerPortalLogin","workerPortalCode","workerPortalMonth","workerPortalBtn","workerPortalPanel","workerPortalName","workerPortalMonthLabel","workerPortalHours","workerPortalDays","workerPortalCalendar","workerPortalRecords","workerPortalCloseBtn","batchAllActive","autoPunchStatus","autoPunchEnabled","autoPunchMode","autoPunchEntry1","autoPunchExit1","autoPunchEntry2","autoPunchExit2","saveAutoPunchBtn","notificationBtn","editCalendarMonth","editPunchCalendar","editSelectedDate","editFullDayBtn","editHalfDayBtn","editPunchExit1Label","editPunchEntry2Label","editPunchExit2Label"];
 const els = Object.fromEntries(ids.map(id => [id, document.getElementById(id)]));
 
 let currentRecords = [];
 let filteredRecords = [];
 let employees = [];
 let employeeStatus = "all";
-let currentAdminEmail = "";
+let currentAdminEmail = ""; currentAdminCompanySlug = ""; currentAdminCompanyName = ""; if (els.adminCompanyBadge) els.adminCompanyBadge.textContent = "";
+let currentAdminCompanySlug = "";
+let currentAdminCompanyName = "";
 let cancelBulkRequested = false;
 let activeBulkJobId = localStorage.getItem("agrocheck_active_bulk_job") || "";
 let bulkPollTimer = null;
@@ -27,9 +29,20 @@ function setConnection(ok, text) { els.connectionDot.classList.toggle("online", 
 function showResult(ok, title, text) { els.resultCard.classList.add("hidden"); void els.resultCard.offsetWidth; els.resultCard.classList.remove("hidden"); els.resultCard.classList.toggle("error", !ok); els.resultIcon.textContent = ok ? "✓" : "!"; els.resultTitle.textContent = title; els.resultText.textContent = text; clearTimeout(showResult.timer); showResult.timer = setTimeout(() => els.resultCard.classList.add("hidden"), 7000); }
 function setBusy(busy) { els.entryBtn.disabled = busy; els.exitBtn.disabled = busy; }
 
+async function loadCompanies() {
+  if (!db) return;
+  const { data, error } = await db.from("empreses").select("slug,nom").eq("actiu", true).order("nom");
+  if (!error && data && data.length) {
+    const opts = data.map(c => `<option value="${escapeHtml(c.slug)}">${escapeHtml(c.nom)}</option>`).join("");
+    if (els.companySelect) els.companySelect.innerHTML = opts;
+    if (els.workerPortalCompany) els.workerPortalCompany.innerHTML = opts;
+  }
+}
+
 async function verifyConnection() {
   if (!db) return setConnection(false, "Falta configurar Supabase a app.js");
-  const { error } = await db.from("empleats").select("id").limit(1);
+  const { error } = await db.from("empreses").select("id").limit(1);
+  if (!error) await loadCompanies();
   setConnection(!error, error ? `Error de connexió: ${error.message}` : "Connectat a Supabase");
 }
 
@@ -43,15 +56,18 @@ function parseCodeRange(value) {
   return { first, last, total: last - first + 1 };
 }
 async function registerSinglePunch(code, type) {
-  const { data, error } = await db.rpc("registrar_fitxatge", { p_codi: code, p_tipus: type });
+  const companySlug = els.companySelect?.value || "antoniofruits";
+  const { data, error } = await db.rpc("registrar_fitxatge_empresa", { p_codi: code, p_tipus: type, p_empresa_slug: companySlug });
   if (error) throw error;
   return Array.isArray(data) ? data[0] : data;
 }
 async function startServerBulkPunch(range, type) {
-  const { data, error } = await db.rpc("iniciar_fitxatge_grup_servidor", {
+  const companySlug = els.companySelect?.value || "antoniofruits";
+  const { data, error } = await db.rpc("iniciar_fitxatge_grup_servidor_empresa", {
     p_codi_inici: range.first,
     p_codi_fi: range.last,
-    p_tipus: type
+    p_tipus: type,
+    p_empresa_slug: companySlug
   });
   if (error) throw error;
   const row = Array.isArray(data) ? data[0] : data;
@@ -109,7 +125,7 @@ async function registerPunch(type) {
     try {
       const record = await registerSinglePunch(raw, type);
       const stamp = new Date(record.data_hora).toLocaleString("ca-ES", { timeZone: "Europe/Madrid", dateStyle: "short", timeStyle: "medium" });
-      showResult(true, type === "entrada" ? "Entrada registrada" : "Sortida registrada", `${record.nom} · ${stamp}`);
+      showResult(true, type === "entrada" ? "Entrada registrada" : "Sortida registrada", `${record.nom} · ${record.empresa_nom || ""} · ${stamp}`);
       els.employeeCode.value = ""; els.employeeCode.focus();
     } catch (error) { showResult(false, "No s'ha pogut registrar", humanizeError(error.message)); }
     finally { setBusy(false); }
@@ -135,19 +151,45 @@ async function adminLogin() {
   const { data, error } = await db.auth.signInWithPassword({ email, password });
   els.adminLoginBtn.disabled = false;
   if (error) return showResult(false, "Accés denegat", error.message);
-  openAdmin(data.user.email); await loadAdminData();
+  await openAdmin(data.user.email, data.user.id); await loadAdminData();
 }
-function openAdmin(email) {
+async function loadAdminCompanyProfile(userId, email) {
+  const { data } = await db
+    .from("administradors_empresa")
+    .select("empresa_id, empreses(slug, nom)")
+    .eq("user_id", userId)
+    .maybeSingle();
+  if (data?.empreses) {
+    currentAdminCompanySlug = data.empreses.slug;
+    currentAdminCompanyName = data.empreses.nom;
+  } else {
+    currentAdminCompanySlug = "antoniofruits";
+    currentAdminCompanyName = "Antonio Fruits";
+  }
+  if (els.adminCompanyBadge) {
+    els.adminCompanyBadge.textContent = `Empresa: ${currentAdminCompanyName}`;
+  }
+  els.punchEditorCategory.classList.toggle("hidden", !currentAdminCompanySlug);
+  if (els.companySelect) els.companySelect.value = currentAdminCompanySlug;
+  if (els.workerPortalCompany) els.workerPortalCompany.value = currentAdminCompanySlug;
+}
+
+async function openAdmin(email, userId = null) {
   currentAdminEmail = String(email || "").toLowerCase();
   els.adminUser.textContent = email;
   els.adminLogin.classList.add("hidden");
   els.adminPanel.classList.remove("hidden");
-  els.punchEditorCategory.classList.toggle("hidden", currentAdminEmail !== PRIMARY_ADMIN_EMAIL);
+  let uid = userId;
+  if (!uid) {
+    const { data } = await db.auth.getUser();
+    uid = data?.user?.id || null;
+  }
+  if (uid) await loadAdminCompanyProfile(uid, email);
 }
 
 async function loadAdminData() {
   await Promise.all([loadEmployees(), loadRecords()]);
-  if (currentAdminEmail === PRIMARY_ADMIN_EMAIL) await loadAutoPunchConfig();
+  if (currentAdminCompanySlug) await loadAutoPunchConfig();
 }
 async function loadEmployees() {
   els.employeesBody.innerHTML = '<tr><td colspan="6" class="empty-row">Carregant...</td></tr>';
@@ -446,12 +488,12 @@ function escapeHtml(value) { return String(value ?? "").replaceAll("&", "&amp;")
 
 function clearFilters() { els.employeeSearch.value = ""; els.employeeFilter.value = ""; els.dayFilter.value = ""; els.typeFilter.value = ""; setCurrentMonth(); applyFilters(); }
 function setCurrentMonth() { const now = new Date(); els.monthFilter.value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}`; }
-async function logout() { await db.auth.signOut(); currentAdminEmail = ""; els.adminPanel.classList.add("hidden"); els.adminLogin.classList.remove("hidden"); els.adminPassword.value = ""; els.punchEditorCategory.classList.add("hidden"); }
-async function restoreSession() { if (!db) return; const { data } = await db.auth.getSession(); if (data.session?.user) { openAdmin(data.session.user.email); await loadAdminData(); } }
+async function logout() { await db.auth.signOut(); currentAdminEmail = ""; currentAdminCompanySlug = ""; currentAdminCompanyName = ""; if (els.adminCompanyBadge) els.adminCompanyBadge.textContent = ""; els.adminPanel.classList.add("hidden"); els.adminLogin.classList.remove("hidden"); els.adminPassword.value = ""; els.punchEditorCategory.classList.add("hidden"); }
+async function restoreSession() { if (!db) return; const { data } = await db.auth.getSession(); if (data.session?.user) { await openAdmin(data.session.user.email, data.session.user.id); await loadAdminData(); } }
 
 
 function assertPrimaryAdmin() {
-  if (currentAdminEmail !== PRIMARY_ADMIN_EMAIL) {
+  if (!currentAdminCompanySlug) {
     showResult(false, "Accés restringit", "Aquesta funció només està disponible per a admin@antoniofruits.com.");
     return false;
   }
@@ -731,7 +773,8 @@ async function openWorkerPortal() {
   if (!code || !month) return showResult(false, "Dades incompletes", "Escriu el codi i selecciona el mes.");
   els.workerPortalBtn.disabled = true;
   try {
-    const { data, error } = await db.rpc("portal_obtenir_registres", { p_codi: code, p_mes: `${month}-01` });
+    const companySlug = els.workerPortalCompany?.value || "antoniofruits";
+    const { data, error } = await db.rpc("portal_obtenir_registres_empresa", { p_codi: code, p_mes: `${month}-01`, p_empresa_slug: companySlug });
     if (error) throw error;
     const rows = data || [];
     const employeeName = rows[0]?.nom || "Treballador";

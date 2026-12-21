@@ -34,6 +34,13 @@
     </section>
 
     <section class="fichatge-card">
+            <label for="companySelect">Empresa</label>
+      <div class="company-select-wrap">
+        <select id="companySelect" aria-label="Selecciona l'empresa">
+          <option value="antoniofruits">Antonio Fruits</option>
+          <option value="jordifruits">Jordi Fruits</option>
+        </select>
+      </div>
       <label for="employeeCode">Codi de treballador/a</label>
       <div class="code-input-row"><input id="employeeCode" type="password" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="20" placeholder="Introdueix el codi secret" /><button type="button" class="secret-toggle-btn" id="toggleCodeBtn" aria-label="Mostrar o amagar el codi" aria-pressed="false">👁</button></div>
       <div class="actions">
@@ -56,6 +63,12 @@
       <details id="workerPortalDetails">
         <summary>Portal del treballador</summary>
         <div class="worker-portal-login" id="workerPortalLogin">
+                    <label>Empresa
+            <select id="workerPortalCompany">
+              <option value="antoniofruits">Antonio Fruits</option>
+              <option value="jordifruits">Jordi Fruits</option>
+            </select>
+          </label>
           <label>Codi de fitxatge
             <input id="workerPortalCode" type="password" inputmode="numeric" maxlength="12" placeholder="Introdueix el teu codi" />
           </label>
@@ -91,7 +104,7 @@
 
         <div class="admin-panel hidden" id="adminPanel">
           <div class="admin-toolbar">
-            <div><strong>Panell d'administració</strong><p id="adminUser"></p></div>
+            <div><strong>Panell d'administració</strong><p id="adminUser"></p><span class="company-badge" id="adminCompanyBadge"></span></div>
             <div class="toolbar-actions">
               <button type="button" class="secondary-btn" id="notificationBtn">Activar notificacions</button>
               <button type="button" class="secondary-btn" id="refreshBtn">Actualitzar</button>
@@ -158,7 +171,13 @@
               <form class="employee-form" id="employeeForm">
                 <input type="hidden" id="editingEmployeeId" />
                 <label>Nom i cognoms<input id="employeeName" type="text" maxlength="100" placeholder="Ex. Joan Garcia" required /></label>
-                <label>Codi de fitxatge<input id="employeeAdminCode" type="text" inputmode="numeric" maxlength="12" placeholder="Ex. 1001" required /></label>
+                          <label>Empresa
+            <select id="workerPortalCompany">
+              <option value="antoniofruits">Antonio Fruits</option>
+              <option value="jordifruits">Jordi Fruits</option>
+            </select>
+          </label>
+          <label>Codi de fitxatge<input id="employeeAdminCode" type="text" inputmode="numeric" maxlength="12" placeholder="Ex. 1001" required /></label>
                 <label>DNI / NIE<input id="employeeDocument" type="text" maxlength="20" placeholder="Ex. 12345678A o X1234567B" /></label>
                 <label>Estat<select id="employeeActive"><option value="true">Actiu</option><option value="false">Inactiu</option></select></label>
                 <div class="employee-form-actions"><button type="submit" class="secondary-btn primary-action" id="saveEmployeeBtn">Crear empleat</button><button type="button" class="secondary-btn hidden" id="cancelEditEmployeeBtn">Cancel·lar edició</button></div>
