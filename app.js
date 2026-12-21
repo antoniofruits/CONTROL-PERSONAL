@@ -5,15 +5,20 @@ const SUPABASE_ANON_KEY = "sb_publishable_T1QAY5lLN_eXs4snF4vQoA_WkcOYV0i";
 const isConfigured = SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("POSA_AQUI") && !SUPABASE_ANON_KEY.includes("POSA_AQUI") && !SUPABASE_ANON_KEY.startsWith("sb_secret_");
 const db = isConfigured ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY) : null;
 
-const ids = ["companySelect","adminCompanyBadge","employeeCode","entryBtn","exitBtn","resultCard","resultIcon","resultTitle","resultText","connectionDot","connectionText","currentDate","currentTime","adminEmail","adminPassword","adminLoginBtn","adminLogin","adminPanel","adminUser","recordsBody","employeesBody","refreshBtn","exportBtn","exportSummaryBtn","logoutBtn","employeeSearch","employeeFilter","monthFilter","dayFilter","typeFilter","clearFiltersBtn","recordCount","employeeForm","editingEmployeeId","employeeName","employeeAdminCode","employeeActive","saveEmployeeBtn","cancelEditEmployeeBtn","employeeListSearch","employeeSort","employeeCount","employeeMonthSummary","summaryPlaceholder","summaryContent","summaryEmployeeName","summaryMonthLabel","summaryTotalHours","summaryWorkedDays","workCalendar","dailySummaryBody"];
+const ids = ["companySelect","adminCompanyBadge","workerPortalCompany","employeeCode","toggleCodeBtn","entryBtn","exitBtn","resultCard","resultIcon","resultTitle","resultText","connectionDot","connectionText","currentDate","currentTime","adminEmail","adminPassword","adminLoginBtn","adminLogin","adminPanel","adminUser","recordsBody","employeesBody","refreshBtn","exportBtn","exportSummaryBtn","logoutBtn","employeeSearch","employeeFilter","monthFilter","dayFilter","typeFilter","clearFiltersBtn","recordCount","employeeForm","editingEmployeeId","employeeName","employeeAdminCode","employeeActive","saveEmployeeBtn","cancelEditEmployeeBtn","employeeListSearch","employeeSort","employeeCount","employeeMonthSummary","summaryPlaceholder","summaryContent","summaryEmployeeName","summaryMonthLabel","summaryTotalHours","summaryWorkedDays","workCalendar","dailySummaryBody","bulkProgress","bulkProgressTitle","bulkProgressText","cancelBulkBtn","punchEditorCategory","punchEditorForm","editPunchEmployee","editPunchDate","editPunchEntry1","editPunchExit1","editPunchEntry2","editPunchExit2","editPunchHours","editPunchReason","loadPunchDayBtn","savePunchDayBtn","clearPunchDayBtn","batchStartDate","batchEndDate","batchEntry1","batchExit1","batchEntry2","batchExit2","batchReason","createBatchDaysBtn","weekdayPicker","employeeDocument","workerPortalDetails","workerPortalLogin","workerPortalCode","workerPortalMonth","workerPortalBtn","workerPortalPanel","workerPortalName","workerPortalMonthLabel","workerPortalHours","workerPortalDays","workerPortalCalendar","workerPortalRecords","workerPortalCloseBtn","batchAllActive","autoPunchStatus","autoPunchEnabled","autoPunchMode","autoPunchEntry1","autoPunchExit1","autoPunchEntry2","autoPunchExit2","saveAutoPunchBtn","notificationBtn","editCalendarMonth","editPunchCalendar","editSelectedDate","editFullDayBtn","editHalfDayBtn","editPunchExit1Label","editPunchEntry2Label","editPunchExit2Label"];
 const els = Object.fromEntries(ids.map(id => [id, document.getElementById(id)]));
 
 let currentRecords = [];
 let filteredRecords = [];
 let employees = [];
 let employeeStatus = "all";
+let currentAdminEmail = "";
 let currentAdminCompanySlug = "";
 let currentAdminCompanyName = "";
+let cancelBulkRequested = false;
+let activeBulkJobId = localStorage.getItem("agrocheck_active_bulk_job") || "";
+let bulkPollTimer = null;
+const PRIMARY_ADMIN_EMAIL = "admin@antoniofruits.com";
 
 function updateClock() {
   const now = new Date();
@@ -21,14 +26,16 @@ function updateClock() {
   els.currentDate.textContent = now.toLocaleDateString("ca-ES", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
 }
 function setConnection(ok, text) { els.connectionDot.classList.toggle("online", ok); els.connectionDot.classList.toggle("offline", !ok); els.connectionText.textContent = text; }
-function showResult(ok, title, text) { els.resultCard.classList.remove("hidden"); els.resultCard.classList.toggle("error", !ok); els.resultIcon.textContent = ok ? "✓" : "!"; els.resultTitle.textContent = title; els.resultText.textContent = text; clearTimeout(showResult.timer); showResult.timer = setTimeout(() => els.resultCard.classList.add("hidden"), 7000); }
+function showResult(ok, title, text) { els.resultCard.classList.add("hidden"); void els.resultCard.offsetWidth; els.resultCard.classList.remove("hidden"); els.resultCard.classList.toggle("error", !ok); els.resultIcon.textContent = ok ? "✓" : "!"; els.resultTitle.textContent = title; els.resultText.textContent = text; clearTimeout(showResult.timer); showResult.timer = setTimeout(() => els.resultCard.classList.add("hidden"), 7000); }
 function setBusy(busy) { els.entryBtn.disabled = busy; els.exitBtn.disabled = busy; }
 
 async function loadCompanies() {
   if (!db) return;
   const { data, error } = await db.from("empreses").select("slug,nom").eq("actiu", true).order("nom");
-  if (!error && data && data.length && els.companySelect) {
-    els.companySelect.innerHTML = data.map(c => `<option value="${escapeHtml(c.slug)}">${escapeHtml(c.nom)}</option>`).join("");
+  if (!error && data && data.length) {
+    const opts = data.map(c => `<option value="${escapeHtml(c.slug)}">${escapeHtml(c.nom)}</option>`).join("");
+    if (els.companySelect) els.companySelect.innerHTML = opts;
+    if (els.workerPortalCompany) els.workerPortalCompany.innerHTML = opts;
   }
 }
 
@@ -39,21 +46,100 @@ async function verifyConnection() {
   setConnection(!error, error ? `Error de connexió: ${error.message}` : "Connectat a Supabase");
 }
 
+function parseCodeRange(value) {
+  const clean = value.trim();
+  const match = clean.match(/^(\d+)\s*-\s*(\d+)$/);
+  if (!match) return null;
+  const first = Number(match[1]);
+  const last = Number(match[2]);
+  if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last < first || last - first > 199) return [];
+  return { first, last, total: last - first + 1 };
+}
+async function registerSinglePunch(code, type) {
+  const companySlug = els.companySelect?.value || "antoniofruits";
+  const { data, error } = await db.rpc("registrar_fitxatge_empresa", { p_codi: code, p_tipus: type, p_empresa_slug: companySlug });
+  if (error) throw error;
+  return Array.isArray(data) ? data[0] : data;
+}
+async function startServerBulkPunch(range, type) {
+  const companySlug = els.companySelect?.value || "antoniofruits";
+  const { data, error } = await db.rpc("iniciar_fitxatge_grup_servidor_empresa", {
+    p_empresa_slug: companySlug,
+    p_codi_inici: range.first,
+    p_codi_fi: range.last,
+    p_tipus: type
+  });
+  if (error) throw error;
+  const row = Array.isArray(data) ? data[0] : data;
+  activeBulkJobId = row.job_id;
+  localStorage.setItem("agrocheck_active_bulk_job", activeBulkJobId);
+  els.bulkProgress.classList.add("server-job");
+  els.bulkProgress.classList.remove("hidden");
+  els.bulkProgressTitle.textContent = `${type === "entrada" ? "Entrades" : "Sortides"} en grup al servidor`;
+  els.bulkProgressText.textContent = `${row.total_actius ?? 0} actius en cua · ${row.omitits ?? 0} inactius o inexistents omesos. Pots tancar l’aplicació.`;
+  monitorBulkJob(activeBulkJobId, true);
+  return row;
+}
+async function monitorBulkJob(jobId, immediate = false) {
+  clearTimeout(bulkPollTimer);
+  if (!jobId || !db) return;
+  const run = async () => {
+    const { data, error } = await db.rpc("estat_fitxatge_grup_servidor", { p_job_id: jobId });
+    if (error) {
+      els.bulkProgressText.textContent = `No s'ha pogut consultar el procés: ${error.message}`;
+      bulkPollTimer = setTimeout(run, 10000);
+      return;
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row) {
+      localStorage.removeItem("agrocheck_active_bulk_job");
+      activeBulkJobId = "";
+      els.bulkProgress.classList.add("hidden");
+      return;
+    }
+    els.bulkProgress.classList.remove("hidden");
+    els.bulkProgress.classList.add("server-job");
+    els.bulkProgressTitle.textContent = `Fitxatge en grup · ${row.estat}`;
+    els.bulkProgressText.textContent = `${row.processats}/${row.total} processats · ${row.correctes} correctes · ${row.errors} errors · ${row.omesos} omesos`;
+    if (["completat","cancel_lada","error"].includes(row.estat)) {
+      localStorage.removeItem("agrocheck_active_bulk_job");
+      activeBulkJobId = "";
+      const ok = row.estat === "completat" && Number(row.errors) === 0;
+      showResult(ok, "Fitxatge en grup finalitzat", `${row.correctes} correctes · ${row.errors} errors · ${row.omesos} omesos.`);
+      notifyUser("AgroCheck · Fitxatge en grup", `${row.correctes} correctes, ${row.errors} errors i ${row.omesos} omesos.`);
+      setTimeout(() => els.bulkProgress.classList.add("hidden"), 8000);
+      return;
+    }
+    bulkPollTimer = setTimeout(run, 5000);
+  };
+  if (immediate) await run(); else bulkPollTimer = setTimeout(run, 1500);
+}
 async function registerPunch(type) {
-  const code = els.employeeCode.value.trim();
-  if (!code) return showResult(false, "Falta el codi", "Introdueix el codi de treballador abans de fitxar.");
+  const raw = els.employeeCode.value.trim();
+  if (!raw) return showResult(false, "Falta el codi", "Introdueix el codi de treballador abans de fitxar.");
   if (!db) return showResult(false, "Supabase no configurat", "Obre app.js i posa la URL i la clau pública del projecte.");
+  const range = parseCodeRange(raw);
+  if (range && range.total === 0) return showResult(false, "Rang incorrecte", "Escriu un rang vàlid, per exemple 1-35. El màxim és de 200 codis.");
+  if (!range) {
+    setBusy(true);
+    try {
+      const record = await registerSinglePunch(raw, type);
+      const stamp = new Date(record.data_hora).toLocaleString("ca-ES", { timeZone: "Europe/Madrid", dateStyle: "short", timeStyle: "medium" });
+      showResult(true, type === "entrada" ? "Entrada registrada" : "Sortida registrada", `${record.nom} · ${stamp}`);
+      els.employeeCode.value = ""; els.employeeCode.focus();
+    } catch (error) { showResult(false, "No s'ha pogut registrar", humanizeError(error.message)); }
+    finally { setBusy(false); }
+    return;
+  }
+  if (!window.confirm(`Es crearà una cua al servidor per als codis ${range.first}-${range.last}. Continuarà encara que tanquis l'aplicació. Vols continuar?`)) return;
   setBusy(true);
   try {
-    const companySlug = els.companySelect?.value || "antoniofruits";
-    const { data, error } = await db.rpc("registrar_fitxatge_empresa", { p_codi: code, p_tipus: type, p_empresa_slug: companySlug });
-    if (error) throw error;
-    const record = Array.isArray(data) ? data[0] : data;
-    const stamp = new Date(record.data_hora).toLocaleString("ca-ES", { timeZone: "Europe/Madrid", dateStyle: "short", timeStyle: "medium" });
-    showResult(true, type === "entrada" ? "Entrada registrada" : "Sortida registrada", `${record.nom} · ${stamp}`);
-    els.employeeCode.value = ""; els.employeeCode.focus();
-  } catch (error) { showResult(false, "No s'ha pogut registrar", humanizeError(error.message)); }
-  finally { setBusy(false); }
+    const row = await startServerBulkPunch(range, type);
+    showResult(true, "Fitxatge en grup iniciat", `${row.total_actius ?? 0} empleats actius en cua. Pots tancar l'aplicació.`);
+    els.employeeCode.value = "";
+  } catch (error) {
+    showResult(false, "No s'ha pogut iniciar", humanizeError(error.message));
+  } finally { setBusy(false); }
 }
 function humanizeError(message = "") { if (message.includes("CODI_INCORRECTE")) return "El codi no correspon a cap treballador actiu."; if (message.includes("FITXATGE_DUPLICAT")) return "Aquest treballador ja ha registrat aquest mateix tipus consecutivament."; return message || "S'ha produït un error inesperat."; }
 
@@ -67,45 +153,29 @@ async function adminLogin() {
   if (error) return showResult(false, "Accés denegat", error.message);
   await openAdmin(data.user.email, data.user.id); await loadAdminData();
 }
-async function loadAdminCompanyProfile(userId) {
-  const { data } = await db
-    .from("administradors_empresa")
-    .select("empresa_id, empreses(slug, nom)")
-    .eq("user_id", userId)
-    .maybeSingle();
-  if (data?.empreses) {
-    currentAdminCompanySlug = data.empreses.slug;
-    currentAdminCompanyName = data.empreses.nom;
-    if (els.adminCompanyBadge) els.adminCompanyBadge.textContent = `Empresa: ${currentAdminCompanyName}`;
-    if (els.companySelect) els.companySelect.value = currentAdminCompanySlug;
-  } else {
-    currentAdminCompanySlug = "";
-    currentAdminCompanyName = "";
-    if (els.adminCompanyBadge) els.adminCompanyBadge.textContent = "Sense empresa assignada";
-  }
-}
-
-async function openAdmin(email, userId = null) {
+function openAdmin(email) {
+  currentAdminEmail = String(email || "").toLowerCase();
   els.adminUser.textContent = email;
   els.adminLogin.classList.add("hidden");
   els.adminPanel.classList.remove("hidden");
-  let uid = userId;
-  if (!uid) {
-    const { data } = await db.auth.getUser();
-    uid = data?.user?.id || null;
-  }
-  if (uid) await loadAdminCompanyProfile(uid);
+  els.punchEditorCategory.classList.toggle("hidden", currentAdminEmail !== PRIMARY_ADMIN_EMAIL);
 }
 
-async function loadAdminData() { await Promise.all([loadEmployees(), loadRecords()]); }
+async function loadAdminData() {
+  await Promise.all([loadEmployees(), loadRecords()]);
+  if (currentAdminCompanySlug) await loadAutoPunchConfig();
+  await loadSuperAdminData();
+}
 async function loadEmployees() {
-  els.employeesBody.innerHTML = '<tr><td colspan="4" class="empty-row">Carregant...</td></tr>';
-  const { data, error } = await db.from("empleats").select("id,nom,codi,actiu,created_at").order("nom");
+  els.employeesBody.innerHTML = '<tr><td colspan="6" class="empty-row">Carregant...</td></tr>';
+  const { data, error } = await db.from("empleats").select("id,nom,codi,dni_nie,actiu,created_at").order("nom");
   if (error) { els.employeesBody.innerHTML = `<tr><td colspan="4" class="empty-row">${escapeHtml(error.message)}</td></tr>`; return; }
   employees = data || [];
   els.employeeFilter.innerHTML = '<option value="">Tots els empleats</option>' + employees.map(e => `<option value="${e.id}">${escapeHtml(e.nom)} (${escapeHtml(e.codi)})</option>`).join("");
+  els.editPunchEmployee.innerHTML = '<option value="">Selecciona un empleat</option>' + employees.map(e => `<option value="${e.id}">${escapeHtml(e.nom)} (${escapeHtml(e.codi)})</option>`).join("");
   renderEmployees();
   applyFilters();
+  renderEditPunchCalendar();
 }
 function renderEmployees() {
   const search = els.employeeListSearch.value.trim().toLowerCase();
@@ -122,17 +192,28 @@ function renderEmployees() {
     if (sortMode === "name-desc") return b.nom.localeCompare(a.nom, "ca", { sensitivity: "base" });
     return Number(a.id) - Number(b.id);
   });
+  const totalEmployees = employees.length;
+  const activeEmployees = employees.filter(e => e.actiu).length;
+  const inactiveEmployees = totalEmployees - activeEmployees;
+  const allCountEl = document.getElementById("employeeStatusAllCount");
+  const activeCountEl = document.getElementById("employeeStatusActiveCount");
+  const inactiveCountEl = document.getElementById("employeeStatusInactiveCount");
+  if (allCountEl) allCountEl.textContent = totalEmployees;
+  if (activeCountEl) activeCountEl.textContent = activeEmployees;
+  if (inactiveCountEl) inactiveCountEl.textContent = inactiveEmployees;
+
   els.employeeCount.textContent = `${list.length} ${list.length === 1 ? "empleat" : "empleats"}`;
   els.employeesBody.innerHTML = list.length ? list.map(e => `<tr>
     <td>${escapeHtml(e.nom)}</td>
     <td>${escapeHtml(e.codi)}</td>
+    <td>${escapeHtml(e.dni_nie || "—")}</td>
     <td><span class="badge ${e.actiu ? "active-status" : "inactive-status"}">${e.actiu ? "Actiu" : "Inactiu"}</span></td>
     <td>${new Date(e.created_at).toLocaleDateString("ca-ES", { timeZone: "Europe/Madrid" })}</td>
     <td><div class="row-actions">
       <button type="button" class="mini-btn" data-edit-employee="${e.id}">Editar</button>
       <button type="button" class="mini-btn ${e.actiu ? "danger-text" : "success-text"}" data-toggle-employee="${e.id}">${e.actiu ? "Desactivar" : "Activar"}</button>
     </div></td>
-  </tr>`).join("") : '<tr><td colspan="5" class="empty-row">No hi ha empleats amb aquests filtres.</td></tr>';
+  </tr>`).join("") : '<tr><td colspan="6" class="empty-row">No hi ha empleats amb aquests filtres.</td></tr>';
 }
 
 function resetEmployeeForm() {
@@ -150,6 +231,7 @@ function editEmployee(id) {
   els.employeeName.value = employee.nom;
   els.employeeAdminCode.value = employee.codi;
   els.employeeActive.value = String(employee.actiu);
+  els.employeeDocument.value = employee.dni_nie || "";
   els.saveEmployeeBtn.textContent = "Guardar canvis";
   els.cancelEditEmployeeBtn.classList.remove("hidden");
   els.employeeName.focus();
@@ -162,6 +244,7 @@ async function saveEmployee(event) {
   const nom = els.employeeName.value.trim();
   const codi = els.employeeAdminCode.value.trim();
   const actiu = els.employeeActive.value === "true";
+  const dni_nie = els.employeeDocument.value.trim().toUpperCase() || null;
   if (!nom || !codi) return showResult(false, "Dades incompletes", "Escriu el nom i el codi del treballador.");
   els.saveEmployeeBtn.disabled = true;
   try {
@@ -169,17 +252,19 @@ async function saveEmployee(event) {
       p_id: id ? Number(id) : null,
       p_nom: nom,
       p_codi: codi,
-      p_dni_nie: null,
+      p_dni_nie: dni_nie,
       p_actiu: actiu
     });
     if (error) throw error;
+    const savedEmployee = Array.isArray(data) ? data[0] : data;
+    if (!savedEmployee?.id) throw new Error("No s'ha pogut confirmar l'actualització de l'empleat.");
     showResult(true, id ? "Empleat actualitzat" : "Empleat creat", `${nom} · codi ${codi}`);
     resetEmployeeForm();
     await loadEmployees();
     applyFilters();
   } catch (error) {
     const duplicate = error.message?.includes("duplicate key") || error.code === "23505";
-    showResult(false, "No s'ha pogut guardar", duplicate ? "Aquest codi ja està assignat a un altre empleat." : error.message);
+    showResult(false, "No s'ha pogut guardar", duplicate ? "Aquest codi o DNI/NIE ja està assignat a un altre empleat." : error.message);
   } finally {
     els.saveEmployeeBtn.disabled = false;
   }
@@ -191,7 +276,7 @@ async function toggleEmployee(id) {
   const action = employee.actiu ? "desactivar" : "activar";
   if (!window.confirm(`Vols ${action} ${employee.nom}?`)) return;
   const { error } = await db.rpc("admin_canviar_estat_empleat", { p_empleat_id: Number(employee.id), p_actiu: !employee.actiu });
-  if (error) return showResult(false, "No s'ha pogut actualitzar", error.message);
+  if (error) return showResult(false, "No s'ha pogut actualitzar", humanizeError(error.message));
   showResult(true, employee.actiu ? "Empleat desactivat" : "Empleat activat", employee.nom);
   await loadEmployees();
   applyFilters();
@@ -201,7 +286,7 @@ async function loadRecords() {
   els.recordsBody.innerHTML = '<tr><td colspan="5" class="empty-row">Carregant...</td></tr>';
   const { data, error } = await db.from("vista_fitxatges").select("id,data_hora,tipus,nom,codi").order("data_hora", { ascending: false }).limit(10000);
   if (error) { els.recordsBody.innerHTML = `<tr><td colspan="5" class="empty-row">${escapeHtml(error.message)}</td></tr>`; return; }
-  currentRecords = data || []; applyFilters();
+  currentRecords = data || []; applyFilters(); renderEditPunchCalendar();
 }
 function localParts(iso) {
   const parts = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Madrid", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }).formatToParts(new Date(iso));
@@ -378,8 +463,346 @@ function escapeHtml(value) { return String(value ?? "").replaceAll("&", "&amp;")
 
 function clearFilters() { els.employeeSearch.value = ""; els.employeeFilter.value = ""; els.dayFilter.value = ""; els.typeFilter.value = ""; setCurrentMonth(); applyFilters(); }
 function setCurrentMonth() { const now = new Date(); els.monthFilter.value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}`; }
-async function logout() { await db.auth.signOut(); currentAdminCompanySlug = ""; currentAdminCompanyName = ""; if (els.adminCompanyBadge) els.adminCompanyBadge.textContent = ""; els.adminPanel.classList.add("hidden"); els.adminLogin.classList.remove("hidden"); els.adminPassword.value = ""; }
+async function logout() { await db.auth.signOut(); currentAdminEmail = ""; currentAdminCompanySlug = ""; currentAdminCompanyName = ""; if (els.adminCompanyBadge) els.adminCompanyBadge.textContent = ""; els.adminPanel.classList.add("hidden"); els.adminLogin.classList.remove("hidden"); els.adminPassword.value = ""; els.punchEditorCategory.classList.add("hidden"); }
 async function restoreSession() { if (!db) return; const { data } = await db.auth.getSession(); if (data.session?.user) { await openAdmin(data.session.user.email, data.session.user.id); await loadAdminData(); } }
+
+
+function assertPrimaryAdmin() {
+  if (!currentAdminCompanySlug) {
+    showResult(false, "Accés restringit", "Aquesta funció només està disponible per a admin@antoniofruits.com.");
+    return false;
+  }
+  return true;
+}
+function todayLocalIso() {
+  const p = localParts(new Date().toISOString());
+  return `${p.year}-${p.month}-${p.day}`;
+}
+function minutesFromTime(value) {
+  if (!/^\d{2}:\d{2}$/.test(value || "")) return null;
+  const [h,m] = value.split(":").map(Number);
+  return h * 60 + m;
+}
+function timeFromMinutes(total) {
+  total = ((Math.round(total) % 1440) + 1440) % 1440;
+  return `${String(Math.floor(total / 60)).padStart(2,"0")}:${String(total % 60).padStart(2,"0")}`;
+}
+let editPunchMode = "full";
+function setPunchEditorMode(mode) {
+  editPunchMode = mode === "half" ? "half" : "full";
+  const full = editPunchMode === "full";
+  els.editFullDayBtn.classList.toggle("active", full);
+  els.editHalfDayBtn.classList.toggle("active", !full);
+  els.editPunchEntry2Label.classList.toggle("hidden", !full);
+  els.editPunchExit2Label.classList.toggle("hidden", !full);
+  els.editPunchExit1.required = true;
+  els.editPunchEntry2.required = full;
+  els.editPunchExit2.required = full;
+  if (!full) {
+    els.editPunchEntry2.value = "";
+    els.editPunchExit2.value = "";
+  }
+  calculateSplitHours();
+}
+function calculateSplitHours() {
+  const e1 = minutesFromTime(els.editPunchEntry1.value);
+  const s1 = minutesFromTime(els.editPunchExit1.value);
+  if (editPunchMode === "half") {
+    if (e1 === null || s1 === null) { els.editPunchHours.value = ""; return; }
+    if (!(e1 < s1)) { els.editPunchHours.value = "Horari no vàlid"; return; }
+    const total = s1 - e1;
+    els.editPunchHours.value = `${Math.floor(total/60)} h ${String(total%60).padStart(2,"0")} min`;
+    return;
+  }
+  const e2 = minutesFromTime(els.editPunchEntry2.value);
+  const s2 = minutesFromTime(els.editPunchExit2.value);
+  if ([e1,s1,e2,s2].some(v => v === null)) { els.editPunchHours.value = ""; return; }
+  if (!(e1 < s1 && s1 <= e2 && e2 < s2)) { els.editPunchHours.value = "Horari no vàlid"; return; }
+  const total = (s1 - e1) + (s2 - e2);
+  els.editPunchHours.value = `${Math.floor(total/60)} h ${String(total%60).padStart(2,"0")} min`;
+}
+async function loadPunchDay() {
+  if (!assertPrimaryAdmin()) return;
+  const employeeId = els.editPunchEmployee.value, date = els.editPunchDate.value;
+  if (!employeeId || !date) return showResult(false, "Dades incompletes", "Selecciona treballador i data.");
+  const { data, error } = await db.rpc("admin_obtenir_jornada_doble", { p_empleat_id: Number(employeeId), p_data: date });
+  if (error) return showResult(false, "No s'ha pogut carregar", humanizeError(error.message));
+  const row = Array.isArray(data) ? data[0] : data;
+  const hasFirstShift = Boolean(row?.entrada_1 && row?.sortida_1);
+  const hasSecondShift = Boolean(row?.entrada_2 && row?.sortida_2);
+  setPunchEditorMode(hasSecondShift ? "full" : hasFirstShift ? "half" : editPunchMode);
+  els.editPunchEntry1.value = row?.entrada_1 ? String(row.entrada_1).slice(0,5) : "";
+  els.editPunchExit1.value = row?.sortida_1 ? String(row.sortida_1).slice(0,5) : "";
+  els.editPunchEntry2.value = row?.entrada_2 ? String(row.entrada_2).slice(0,5) : "";
+  els.editPunchExit2.value = row?.sortida_2 ? String(row.sortida_2).slice(0,5) : "";
+  calculateSplitHours();
+  showResult(true, "Jornada carregada", hasSecondShift ? "S'ha detectat una jornada completa amb pausa intermèdia." : row?.entrada_1 ? "S'ha detectat una mitja jornada (1 entrada i 1 sortida)." : "Aquest dia encara no té fitxatges.");
+}
+async function savePunchDay(event) {
+  event.preventDefault();
+  if (!assertPrimaryAdmin()) return;
+  const employeeId = Number(els.editPunchEmployee.value);
+  const date = els.editPunchDate.value;
+  const e1 = els.editPunchEntry1.value;
+  const s1 = els.editPunchExit1.value;
+  const reason = els.editPunchReason.value.trim();
+  if (!employeeId || !date || !e1 || !s1 || !reason) return showResult(false, "Dades incompletes", "Omple treballador, data, les hores i el motiu.");
+  if (date > todayLocalIso()) return showResult(false, "Data no permesa", "No es poden crear jornades en dies futurs.");
+  if (editPunchMode === "half" && !(minutesFromTime(e1) < minutesFromTime(s1))) return showResult(false, "Horari no vàlid", "A la mitja jornada, l'entrada ha de ser anterior a la sortida.");
+  if (editPunchMode === "full") {
+    const e2 = els.editPunchEntry2.value, s2 = els.editPunchExit2.value;
+    if (!e2 || !s2) return showResult(false, "Dades incompletes", "A la jornada completa cal indicar les dues entrades i les dues sortides.");
+    if (!(minutesFromTime(e1) < minutesFromTime(s1) && minutesFromTime(s1) <= minutesFromTime(e2) && minutesFromTime(e2) < minutesFromTime(s2))) return showResult(false, "Horari no vàlid", "Revisa l'ordre de les quatre hores.");
+  }
+  els.savePunchDayBtn.disabled = true;
+  let error;
+  if (editPunchMode === "half") {
+    ({ error } = await db.rpc("admin_guardar_jornada", { p_empleat_id: employeeId, p_data: date, p_hora_entrada: e1, p_hora_sortida: s1, p_motiu: reason }));
+  } else {
+    ({ error } = await db.rpc("admin_guardar_jornada_doble", { p_empleat_id: employeeId, p_data: date, p_entrada_1: e1, p_sortida_1: s1, p_entrada_2: els.editPunchEntry2.value, p_sortida_2: els.editPunchExit2.value, p_motiu: reason }));
+  }
+  els.savePunchDayBtn.disabled = false;
+  if (error) return showResult(false, "No s'ha pogut guardar", humanizeError(error.message));
+  showResult(true, editPunchMode === "half" ? "Mitja jornada guardada" : "Jornada completa guardada", editPunchMode === "half" ? `${date} · ${e1}-${s1}` : `${date} · ${e1}-${s1} / ${els.editPunchEntry2.value}-${els.editPunchExit2.value}`);
+  await loadRecords();
+}
+async function clearPunchDay() {
+  if (!assertPrimaryAdmin()) return;
+  const employeeId = Number(els.editPunchEmployee.value), date = els.editPunchDate.value, reason = els.editPunchReason.value.trim();
+  if (!employeeId || !date || !reason) return showResult(false, "Dades incompletes", "Selecciona treballador, data i escriu el motiu.");
+  if (!confirm("Vols deixar aquest dia sense cap fitxatge? L'acció quedarà registrada a l'auditoria.")) return;
+  const { error } = await db.rpc("admin_esborrar_jornada", { p_empleat_id: employeeId, p_data: date, p_motiu: reason });
+  if (error) return showResult(false, "No s'ha pogut corregir", humanizeError(error.message));
+  showResult(true, "Jornada eliminada", "El canvi ha quedat registrat a l'auditoria.");
+  [els.editPunchEntry1,els.editPunchExit1,els.editPunchEntry2,els.editPunchExit2,els.editPunchHours].forEach(el => el.value = "");
+  await loadRecords();
+}
+function selectedWeekdays() { return [...els.weekdayPicker.querySelectorAll('input[type="checkbox"]:checked')].map(x => Number(x.value)); }
+async function createBatchDays() {
+  if (!assertPrimaryAdmin()) return;
+  const allActive = els.batchAllActive.checked;
+  const employeeId = Number(els.editPunchEmployee.value) || null;
+  const start = els.batchStartDate.value, end = els.batchEndDate.value;
+  const e1 = els.batchEntry1.value, s1 = els.batchExit1.value, e2 = els.batchEntry2.value, s2 = els.batchExit2.value;
+  const reason = els.batchReason.value.trim(), weekdays = selectedWeekdays();
+  if ((!allActive && !employeeId) || !start || !end || !e1 || !s1 || !e2 || !s2 || !reason || !weekdays.length) {
+    return showResult(false, "Dades incompletes", "Selecciona un treballador o tots els actius, les dates, les quatre hores, el motiu i almenys un dia de la setmana.");
+  }
+  if (start > end || end > todayLocalIso()) return showResult(false, "Dates incorrectes", "El rang ha de ser vàlid i no pot incloure dies futurs.");
+  const target = allActive ? "tots els empleats actius" : "el treballador seleccionat";
+  if (!confirm(`Es crearan o reemplaçaran dues jornades diàries per a ${target}. Vols continuar?`)) return;
+  els.createBatchDaysBtn.disabled = true;
+  const { data, error } = await db.rpc("admin_guardar_jornades_massives_dobles", {
+    p_empleat_id: employeeId, p_tots_actius: allActive, p_data_inici: start, p_data_fi: end,
+    p_dies_setmana: weekdays, p_entrada_1: e1, p_sortida_1: s1, p_entrada_2: e2, p_sortida_2: s2, p_motiu: reason
+  });
+  els.createBatchDaysBtn.disabled = false;
+  if (error) return showResult(false, "No s'ha pogut completar", humanizeError(error.message));
+  const row = Array.isArray(data) ? data[0] : data;
+  showResult(true, "Fitxatge massiu completat", `${row?.jornades_creades ?? 0} dies amb dues jornades guardats per a ${row?.empleats_processats ?? 0} empleats.`);
+  await loadRecords();
+}
+
+async function loadAutoPunchConfig() {
+  if (!assertPrimaryAdmin()) return;
+  const { data, error } = await db.rpc("admin_obtenir_config_fitxatge_automatic_doble");
+  if (error) { els.autoPunchStatus.textContent = "Error de configuració"; return; }
+  const config = Array.isArray(data) ? data[0] : data;
+  els.autoPunchEnabled.checked = Boolean(config?.actiu);
+  els.autoPunchMode.value = config?.jornada_mode === "mitja" ? "mitja" : "completa";
+  els.autoPunchEntry1.value = String(config?.entrada_1 || "08:00").slice(0,5);
+  els.autoPunchExit1.value = String(config?.sortida_1 || "13:00").slice(0,5);
+  els.autoPunchEntry2.value = String(config?.entrada_2 || "15:00").slice(0,5);
+  els.autoPunchExit2.value = String(config?.sortida_2 || "17:00").slice(0,5);
+  updateAutoPunchModeUI();
+  updateAutoPunchStatus();
+}
+function updateAutoPunchModeUI() {
+  const half = els.autoPunchMode.value === "mitja";
+  const entry2Label = els.autoPunchEntry2.closest("label");
+  const exit2Label = els.autoPunchExit2.closest("label");
+  if (entry2Label) entry2Label.classList.toggle("hidden", half);
+  if (exit2Label) exit2Label.classList.toggle("hidden", half);
+}
+function updateAutoPunchStatus() {
+  const enabled = els.autoPunchEnabled.checked;
+  const half = els.autoPunchMode.value === "mitja";
+  els.autoPunchStatus.textContent = enabled ? (half ? "Activat · Mitja jornada" : "Activat · Jornada completa") : "Desactivat";
+  els.autoPunchStatus.classList.toggle("active", enabled);
+}
+async function saveAutoPunchConfig() {
+  if (!assertPrimaryAdmin()) return;
+  const mode = els.autoPunchMode.value;
+  const e1=els.autoPunchEntry1.value, s1=els.autoPunchExit1.value, e2=els.autoPunchEntry2.value, s2=els.autoPunchExit2.value;
+  if (!e1 || !s1) return showResult(false, "Horari incomplet", "Indica l'entrada i la sortida de la jornada.");
+  if (mode === "completa" && (!e2 || !s2)) return showResult(false, "Horari incomplet", "A la jornada completa cal indicar les quatre hores.");
+  if (!(e1 < s1)) return showResult(false, "Horari no vàlid", "L'entrada 1 ha de ser anterior a la sortida 1.");
+  if (mode === "completa" && !(s1 <= e2 && e2 < s2)) return showResult(false, "Horari no vàlid", "La jornada completa ha de tenir les hores en ordre.");
+  els.saveAutoPunchBtn.disabled = true;
+  const { error } = await db.rpc("admin_guardar_config_fitxatge_automatic_doble", {
+    p_actiu: els.autoPunchEnabled.checked, p_jornada_mode: mode, p_entrada_1:e1, p_sortida_1:s1, p_entrada_2: mode === "completa" ? e2 : null, p_sortida_2: mode === "completa" ? s2 : null
+  });
+  els.saveAutoPunchBtn.disabled = false;
+  if (error) return showResult(false, "No s'ha pogut guardar", humanizeError(error.message));
+  updateAutoPunchModeUI();
+  updateAutoPunchStatus();
+  showResult(true, "Configuració guardada", els.autoPunchEnabled.checked
+    ? (mode === "mitja" ? `Automàtic activat en mitja jornada: ${e1}-${s1}, de dilluns a divendres.` : `Automàtic activat: ${e1}-${s1} i ${e2}-${s2}, de dilluns a divendres.`)
+    : "Fitxatge automàtic desactivat. Els fitxatges es faran manualment.");
+}
+
+
+
+
+async function requestNotifications() {
+  if (!("Notification" in window)) return showResult(false, "No compatible", "Aquest navegador no admet notificacions web.");
+  const permission = await Notification.requestPermission();
+  if (permission === "granted") {
+    showResult(true, "Notificacions activades", "Rebràs avisos mentre l'aplicació estigui oberta o en segon pla.");
+    notifyUser("Antonio Fruits", "Notificacions activades correctament.");
+  } else showResult(false, "Permís no concedit", "Activa les notificacions des dels ajustos del navegador.");
+}
+async function notifyUser(title, body) {
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  try {
+    const reg = await navigator.serviceWorker?.ready;
+    if (reg) await reg.showNotification(title, { body, icon: "./assets/icon-192.png", badge: "./assets/icon-192.png", tag: "agrocheck-fitxatge", renotify: true });
+    else new Notification(title, { body, icon: "./assets/icon-192.png" });
+  } catch (_) {}
+}
+function setEditorMonth() {
+  const now = new Date();
+  els.editCalendarMonth.value = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,"0")}`;
+}
+let editCalendarRequestId = 0;
+
+async function renderEditPunchCalendar() {
+  const requestId = ++editCalendarRequestId;
+  const employeeId = els.editPunchEmployee.value;
+  const monthValue = els.editCalendarMonth.value;
+  if (!employeeId || !monthValue) {
+    els.editPunchCalendar.innerHTML = '<span class="calendar-day empty"></span>';
+    return;
+  }
+
+  const employee = employees.find(e => String(e.id) === String(employeeId));
+  if (!employee) {
+    els.editPunchCalendar.innerHTML = '<span class="calendar-day empty"></span>';
+    return;
+  }
+
+  const [year, month] = monthValue.split("-").map(Number);
+  let records = [];
+
+  // IMPORTANT: no depenem de currentRecords (que està limitat als últims 10.000
+  // fitxatges). L'editor ha de poder pintar també jornades històriques.
+  const { data, error } = await db
+    .from("vista_fitxatges")
+    .select("data_hora,tipus")
+    .eq("codi", employee.codi)
+    .order("data_hora", { ascending: true });
+
+  if (requestId !== editCalendarRequestId) return;
+
+  if (!error) {
+    records = (data || []).filter(r => {
+      const p = localParts(r.data_hora);
+      return `${p.year}-${p.month}` === monthValue;
+    });
+  } else {
+    // Si la consulta directa falla, mantenim un fallback amb les dades ja carregades.
+    records = currentRecords.filter(r => {
+      const p = localParts(r.data_hora);
+      return String(r.codi) === String(employee.codi) && `${p.year}-${p.month}` === monthValue;
+    });
+  }
+
+  const worked = new Set(records.map(r => Number(localParts(r.data_hora).day)));
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const mondayIndex = (new Date(year, month - 1, 1).getDay() + 6) % 7;
+  const today = todayLocalIso();
+  const cells=[];
+  for(let i=0;i<mondayIndex;i++) cells.push('<button type="button" class="calendar-day empty" tabindex="-1"></button>');
+  for(let day=1;day<=daysInMonth;day++){
+    const iso=`${year}-${String(month).padStart(2,"0")}-${String(day).padStart(2,"0")}`;
+    const classes=["calendar-day",worked.has(day)?"worked":"",els.editPunchDate.value===iso?"selected":"",iso>today?"future":""].filter(Boolean).join(" ");
+    cells.push(`<button type="button" class="${classes}" data-editor-date="${iso}" ${iso>today?"disabled":""}><b>${day}</b>${worked.has(day)?"<small>Registrat</small>":""}</button>`);
+  }
+  els.editPunchCalendar.innerHTML=cells.join("");
+}
+async function selectEditorDate(date) {
+  els.editPunchDate.value = date;
+  els.editSelectedDate.textContent = date.split("-").reverse().join("/");
+  renderEditPunchCalendar();
+  await loadPunchDay();
+}
+
+function setWorkerPortalMonth() {
+  const now = new Date();
+  els.workerPortalMonth.value = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+}
+
+async function openWorkerPortal() {
+  const code = els.workerPortalCode.value.trim();
+  const month = els.workerPortalMonth.value;
+  if (!code || !month) return showResult(false, "Dades incompletes", "Escriu el codi i selecciona el mes.");
+  els.workerPortalBtn.disabled = true;
+  try {
+    const companySlug = els.workerPortalCompany?.value || "antoniofruits";
+    const { data, error } = await db.rpc("portal_obtenir_registres_empresa", { p_codi: code, p_mes: `${month}-01`, p_empresa_slug: companySlug });
+    if (error) throw error;
+    const rows = data || [];
+    const employeeName = rows[0]?.nom || "Treballador";
+    const records = rows.filter(row => row.data_hora);
+    els.workerPortalName.textContent = employeeName;
+    const [year, monthNumber] = month.split("-").map(Number);
+    els.workerPortalMonthLabel.textContent = new Intl.DateTimeFormat("ca-ES", { month: "long", year: "numeric" }).format(new Date(year, monthNumber - 1, 1));
+    const daily = calculateDailyWork(records);
+    const totalMs = daily.reduce((sum, day) => sum + day.totalMs, 0);
+    els.workerPortalHours.textContent = formatDurationWords(totalMs);
+    els.workerPortalDays.textContent = `${daily.length} ${daily.length === 1 ? "dia treballat" : "dies treballats"}`;
+    renderWorkerPortalCalendar(year, monthNumber, daily);
+    renderWorkerPortalRecords(records);
+    els.workerPortalLogin.classList.add("hidden");
+    els.workerPortalPanel.classList.remove("hidden");
+    els.workerPortalCode.value = "";
+  } catch (error) {
+    showResult(false, "No s'ha pogut obrir el portal", humanizeError(error.message));
+  } finally {
+    els.workerPortalBtn.disabled = false;
+  }
+}
+
+function renderWorkerPortalCalendar(year, month, daily) {
+  const workedByDay = new Map(daily.map(item => [item.day, item]));
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const mondayIndex = (new Date(year, month - 1, 1).getDay() + 6) % 7;
+  const cells = [];
+  for (let i = 0; i < mondayIndex; i++) cells.push('<span class="calendar-day empty" aria-hidden="true"></span>');
+  for (let day = 1; day <= daysInMonth; day++) {
+    const work = workedByDay.get(day);
+    cells.push(`<span class="calendar-day${work ? " worked" : ""}"><b>${day}</b>${work ? `<small>${formatDurationCompact(work.totalMs)}</small>` : ""}</span>`);
+  }
+  els.workerPortalCalendar.innerHTML = cells.join("");
+}
+
+function renderWorkerPortalRecords(records) {
+  if (!records.length) {
+    els.workerPortalRecords.innerHTML = '<tr><td colspan="3" class="empty-row">No hi ha registres aquest mes.</td></tr>';
+    return;
+  }
+  els.workerPortalRecords.innerHTML = records.slice().reverse().map(record => {
+    const p = localParts(record.data_hora);
+    return `<tr><td>${p.day}/${p.month}/${p.year}</td><td>${p.hour}:${p.minute}:${p.second}</td><td><span class="badge ${record.tipus === "entrada" ? "entry" : "exit"}">${escapeHtml(record.tipus)}</span></td></tr>`;
+  }).join("");
+}
+
+function closeWorkerPortal() {
+  els.workerPortalPanel.classList.add("hidden");
+  els.workerPortalLogin.classList.remove("hidden");
+  els.workerPortalRecords.innerHTML = "";
+  els.workerPortalCalendar.innerHTML = "";
+}
 
 for (let d=1; d<=31; d++) els.dayFilter.insertAdjacentHTML("beforeend", `<option value="${d}">${d}</option>`);
 setCurrentMonth();
@@ -396,5 +819,121 @@ els.employeesBody.addEventListener("click", event => {
   if (editButton) editEmployee(editButton.dataset.editEmployee);
   if (toggleButton) toggleEmployee(toggleButton.dataset.toggleEmployee);
 });
-els.employeeCode.addEventListener("keydown", e => { if (e.key === "Enter") registerPunch("entrada"); }); els.adminPassword.addEventListener("keydown", e => { if (e.key === "Enter") adminLogin(); });
+els.employeeCode.addEventListener("keydown", e => { if (e.key === "Enter") registerPunch("entrada"); });
+els.toggleCodeBtn?.addEventListener("click", () => {
+  const show = els.employeeCode.type === "password";
+  els.employeeCode.type = show ? "text" : "password";
+  els.toggleCodeBtn.setAttribute("aria-pressed", String(show));
+  els.toggleCodeBtn.textContent = show ? "🙈" : "👁";
+  els.employeeCode.focus();
+});
+ els.adminPassword.addEventListener("keydown", e => { if (e.key === "Enter") adminLogin(); });
+els.cancelBulkBtn.addEventListener("click", async () => { if (!activeBulkJobId) return; const { error } = await db.rpc("cancel_lar_fitxatge_grup_servidor", { p_job_id: activeBulkJobId }); if (error) showResult(false,"No s'ha pogut aturar",error.message); else els.bulkProgressText.textContent = "Cancel·lació sol·licitada…"; });
+els.punchEditorForm.addEventListener("submit", savePunchDay);
+els.loadPunchDayBtn.addEventListener("click", loadPunchDay);
+els.clearPunchDayBtn.addEventListener("click", clearPunchDay);
+els.createBatchDaysBtn.addEventListener("click", createBatchDays);
+els.autoPunchEnabled.addEventListener("change", updateAutoPunchStatus);
+els.autoPunchMode.addEventListener("change", () => { updateAutoPunchModeUI(); updateAutoPunchStatus(); });
+els.saveAutoPunchBtn.addEventListener("click", saveAutoPunchConfig);
+els.notificationBtn.addEventListener("click", requestNotifications);
+els.editPunchEmployee.addEventListener("change", renderEditPunchCalendar);
+els.editCalendarMonth.addEventListener("input", renderEditPunchCalendar);
+els.editPunchCalendar.addEventListener("click", event => { const button = event.target.closest("[data-editor-date]"); if (button && !button.disabled) selectEditorDate(button.dataset.editorDate); });
+els.editFullDayBtn.addEventListener("click", () => setPunchEditorMode("full"));
+els.editHalfDayBtn.addEventListener("click", () => setPunchEditorMode("half"));
+[els.editPunchEntry1,els.editPunchExit1,els.editPunchEntry2,els.editPunchExit2].forEach(el => el.addEventListener("input", calculateSplitHours));
+setPunchEditorMode("full");
+els.editPunchDate.max = todayLocalIso(); els.batchStartDate.max = todayLocalIso(); els.batchEndDate.max = todayLocalIso();
+
+els.workerPortalBtn.addEventListener("click", openWorkerPortal);
+els.workerPortalCloseBtn.addEventListener("click", closeWorkerPortal);
+els.workerPortalCode.addEventListener("keydown", e => { if (e.key === "Enter") openWorkerPortal(); });
+setWorkerPortalMonth();
+setEditorMonth();
+if (activeBulkJobId) monitorBulkJob(activeBulkJobId);
 updateClock(); setInterval(updateClock, 1000); verifyConnection(); restoreSession();
+
+if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./service-worker.js').catch(console.warn));
+}
+
+
+async function loadSuperAdminData() {
+  const cat = document.getElementById("superAdminCategory");
+  if (!cat || !db) return;
+  const { data: isSuper } = await db.rpc("es_super_admin");
+  cat.classList.toggle("hidden", !isSuper);
+  if (!isSuper) return;
+
+  const { data: comps } = await db.rpc("admin_llistar_empreses");
+  const cBody = document.getElementById("companiesAdminBody");
+  const assignSel = document.getElementById("adminAssignCompanySelect");
+  const selfAssignSel = document.getElementById("assignCompanySelect");
+
+  if (comps) {
+    const opts = comps.map(c => `<option value="${escapeHtml(c.slug)}">${escapeHtml(c.nom)}</option>`).join("");
+    if (assignSel) assignSel.innerHTML = opts;
+    if (selfAssignSel) selfAssignSel.innerHTML = opts;
+    if (cBody) {
+      cBody.innerHTML = comps.map(c => `<tr>
+        <td>${escapeHtml(c.nom)}</td>
+        <td>${escapeHtml(c.slug)}</td>
+        <td><span class="badge ${c.actiu ? "active-status" : "inactive-status"}">${c.actiu ? "Activa" : "Inactiva"}</span></td>
+        <td><button type="button" class="mini-btn" onclick="editCompanyAdmin(${c.id}, '${escapeHtml(c.nom)}', '${escapeHtml(c.slug)}', ${c.actiu})">Editar</button></td>
+      </tr>`).join("");
+    }
+  }
+
+  const { data: admins } = await db.rpc("admin_llistar_administradors");
+  const aBody = document.getElementById("adminsListBody");
+  if (admins && aBody) {
+    aBody.innerHTML = admins.map(a => `<tr>
+      <td>${escapeHtml(a.email)}</td>
+      <td>${escapeHtml(a.empresa_nom)}</td>
+      <td><span class="badge ${a.es_admin_principal ? "active-status" : "inactive-status"}">${a.es_admin_principal ? "Super Admin" : "Admin"}</span></td>
+    </tr>`).join("");
+  }
+}
+
+window.editCompanyAdmin = function(id, nom, slug, actiu) {
+  document.getElementById("editingCompanyId").value = id;
+  document.getElementById("companyAdminName").value = nom;
+  document.getElementById("companyAdminSlug").value = slug;
+  document.getElementById("companyAdminActive").value = String(actiu);
+  document.getElementById("cancelEditCompanyBtn").classList.remove("hidden");
+};
+
+document.getElementById("cancelEditCompanyBtn")?.addEventListener("click", () => {
+  document.getElementById("companyAdminForm").reset();
+  document.getElementById("editingCompanyId").value = "";
+  document.getElementById("cancelEditCompanyBtn").classList.add("hidden");
+});
+
+document.getElementById("companyAdminForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = document.getElementById("editingCompanyId").value || null;
+  const nom = document.getElementById("companyAdminName").value.trim();
+  const slug = document.getElementById("companyAdminSlug").value.trim();
+  const actiu = document.getElementById("companyAdminActive").value === "true";
+  const { error } = await db.rpc("admin_guardar_empresa", { p_id: id ? Number(id) : null, p_slug: slug, p_nom: nom, p_actiu: actiu });
+  if (error) return showResult(false, "Error", error.message);
+  showResult(true, "Empresa guardada", `${nom} (${slug})`);
+  document.getElementById("companyAdminForm").reset();
+  document.getElementById("editingCompanyId").value = "";
+  document.getElementById("cancelEditCompanyBtn").classList.add("hidden");
+  await loadCompanies();
+  await loadSuperAdminData();
+});
+
+document.getElementById("adminAssignForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const email = document.getElementById("adminAssignEmail").value.trim();
+  const slug = document.getElementById("adminAssignCompanySelect").value;
+  const esPrincipal = document.getElementById("adminAssignPrincipal").value === "true";
+  const { error } = await db.rpc("admin_assignar_admin_per_email", { p_email: email, p_empresa_slug: slug, p_es_principal: esPrincipal });
+  if (error) return showResult(false, "No s'ha pogut assignar", error.message);
+  showResult(true, "Admin assignat", `${email} -> ${slug}`);
+  document.getElementById("adminAssignForm").reset();
+  await loadSuperAdminData();
+});
