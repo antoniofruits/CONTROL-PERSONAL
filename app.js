@@ -12,7 +12,7 @@ let currentRecords = [];
 let filteredRecords = [];
 let employees = [];
 let employeeStatus = "all";
-let currentAdminEmail = ""; currentAdminCompanySlug = ""; currentAdminCompanyName = ""; if (els.adminCompanyBadge) els.adminCompanyBadge.textContent = "";
+let currentAdminEmail = "";
 let currentAdminCompanySlug = "";
 let currentAdminCompanyName = "";
 let cancelBulkRequested = false;
