@@ -159,19 +159,51 @@ async function loadAdminCompanyProfile(userId, email) {
     .select("empresa_id, empreses(slug, nom)")
     .eq("user_id", userId)
     .maybeSingle();
+
+  const assignBox = document.getElementById("assignCompanyBox");
+  const assignBtn = document.getElementById("assignCompanyBtn");
+  const assignSelect = document.getElementById("assignCompanySelect");
+
   if (data?.empreses) {
     currentAdminCompanySlug = data.empreses.slug;
     currentAdminCompanyName = data.empreses.nom;
+    if (assignBox) assignBox.classList.add("hidden");
+    if (els.adminCompanyBadge) {
+      els.adminCompanyBadge.textContent = `Empresa: ${currentAdminCompanyName}`;
+    }
+    els.punchEditorCategory.classList.toggle("hidden", false);
+    if (els.companySelect) els.companySelect.value = currentAdminCompanySlug;
+    if (els.workerPortalCompany) els.workerPortalCompany.value = currentAdminCompanySlug;
   } else {
-    currentAdminCompanySlug = "antoniofruits";
-    currentAdminCompanyName = "Antonio Fruits";
+    currentAdminCompanySlug = "";
+    currentAdminCompanyName = "";
+    if (els.adminCompanyBadge) {
+      els.adminCompanyBadge.textContent = "Sense empresa assignada";
+    }
+    if (assignBox) assignBox.classList.remove("hidden");
+    els.punchEditorCategory.classList.toggle("hidden", true);
+    if (assignSelect && !assignSelect.options.length) {
+      const { data: comps } = await db.from("empreses").select("slug,nom").eq("actiu", true).order("nom");
+      if (comps?.length) {
+        assignSelect.innerHTML = comps.map(c => `<option value="${escapeHtml(c.slug)}">${escapeHtml(c.nom)}</option>`).join("");
+      }
+    }
   }
-  if (els.adminCompanyBadge) {
-    els.adminCompanyBadge.textContent = `Empresa: ${currentAdminCompanyName}`;
+
+  if (assignBtn && !assignBtn.dataset.bound) {
+    assignBtn.dataset.bound = "1";
+    assignBtn.addEventListener("click", async () => {
+      const slug = assignSelect?.value;
+      if (!slug) return;
+      assignBtn.disabled = true;
+      const { error } = await db.rpc("admin_assignar_empresa", { p_empresa_slug: slug });
+      assignBtn.disabled = false;
+      if (error) return showResult(false, "Error en vincular", error.message);
+      showResult(true, "Empresa vinculada", "Ja pots crear empleats i gestionar els fitxatges.");
+      await loadAdminCompanyProfile(userId, email);
+      await loadAdminData();
+    });
   }
-  els.punchEditorCategory.classList.toggle("hidden", !currentAdminCompanySlug);
-  if (els.companySelect) els.companySelect.value = currentAdminCompanySlug;
-  if (els.workerPortalCompany) els.workerPortalCompany.value = currentAdminCompanySlug;
 }
 
 async function openAdmin(email, userId = null) {
@@ -190,6 +222,7 @@ async function openAdmin(email, userId = null) {
 async function loadAdminData() {
   await Promise.all([loadEmployees(), loadRecords()]);
   if (currentAdminCompanySlug) await loadAutoPunchConfig();
+  await loadSuperAdminData();
 }
 async function loadEmployees() {
   els.employeesBody.innerHTML = '<tr><td colspan="6" class="empty-row">Carregant...</td></tr>';
@@ -882,3 +915,83 @@ updateClock(); setInterval(updateClock, 1000); verifyConnection(); restoreSessio
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
   window.addEventListener('load', () => navigator.serviceWorker.register('./service-worker.js').catch(console.warn));
 }
+
+
+async function loadSuperAdminData() {
+  const cat = document.getElementById("superAdminCategory");
+  if (!cat || !db) return;
+  const { data: isSuper } = await db.rpc("es_super_admin");
+  cat.classList.toggle("hidden", !isSuper);
+  if (!isSuper) return;
+
+  const { data: comps } = await db.rpc("admin_llistar_empreses");
+  const cBody = document.getElementById("companiesAdminBody");
+  const assignSel = document.getElementById("adminAssignCompanySelect");
+  const selfAssignSel = document.getElementById("assignCompanySelect");
+
+  if (comps) {
+    const opts = comps.map(c => `<option value="${escapeHtml(c.slug)}">${escapeHtml(c.nom)}</option>`).join("");
+    if (assignSel) assignSel.innerHTML = opts;
+    if (selfAssignSel) selfAssignSel.innerHTML = opts;
+    if (cBody) {
+      cBody.innerHTML = comps.map(c => `<tr>
+        <td>${escapeHtml(c.nom)}</td>
+        <td>${escapeHtml(c.slug)}</td>
+        <td><span class="badge ${c.actiu ? "active-status" : "inactive-status"}">${c.actiu ? "Activa" : "Inactiva"}</span></td>
+        <td><button type="button" class="mini-btn" onclick="editCompanyAdmin(${c.id}, '${escapeHtml(c.nom)}', '${escapeHtml(c.slug)}', ${c.actiu})">Editar</button></td>
+      </tr>`).join("");
+    }
+  }
+
+  const { data: admins } = await db.rpc("admin_llistar_administradors");
+  const aBody = document.getElementById("adminsListBody");
+  if (admins && aBody) {
+    aBody.innerHTML = admins.map(a => `<tr>
+      <td>${escapeHtml(a.email)}</td>
+      <td>${escapeHtml(a.empresa_nom)}</td>
+      <td><span class="badge ${a.es_admin_principal ? "active-status" : "inactive-status"}">${a.es_admin_principal ? "Super Admin" : "Admin"}</span></td>
+    </tr>`).join("");
+  }
+}
+
+window.editCompanyAdmin = function(id, nom, slug, actiu) {
+  document.getElementById("editingCompanyId").value = id;
+  document.getElementById("companyAdminName").value = nom;
+  document.getElementById("companyAdminSlug").value = slug;
+  document.getElementById("companyAdminActive").value = String(actiu);
+  document.getElementById("cancelEditCompanyBtn").classList.remove("hidden");
+};
+
+document.getElementById("cancelEditCompanyBtn")?.addEventListener("click", () => {
+  document.getElementById("companyAdminForm").reset();
+  document.getElementById("editingCompanyId").value = "";
+  document.getElementById("cancelEditCompanyBtn").classList.add("hidden");
+});
+
+document.getElementById("companyAdminForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const id = document.getElementById("editingCompanyId").value || null;
+  const nom = document.getElementById("companyAdminName").value.trim();
+  const slug = document.getElementById("companyAdminSlug").value.trim();
+  const actiu = document.getElementById("companyAdminActive").value === "true";
+  const { error } = await db.rpc("admin_guardar_empresa", { p_id: id ? Number(id) : null, p_slug: slug, p_nom: nom, p_actiu: actiu });
+  if (error) return showResult(false, "Error", error.message);
+  showResult(true, "Empresa guardada", `${nom} (${slug})`);
+  document.getElementById("companyAdminForm").reset();
+  document.getElementById("editingCompanyId").value = "";
+  document.getElementById("cancelEditCompanyBtn").classList.add("hidden");
+  await loadCompanies();
+  await loadSuperAdminData();
+});
+
+document.getElementById("adminAssignForm")?.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const email = document.getElementById("adminAssignEmail").value.trim();
+  const slug = document.getElementById("adminAssignCompanySelect").value;
+  const esPrincipal = document.getElementById("adminAssignPrincipal").value === "true";
+  const { error } = await db.rpc("admin_assignar_admin_per_email", { p_email: email, p_empresa_slug: slug, p_es_principal: esPrincipal });
+  if (error) return showResult(false, "No s'ha pogut assignar", error.message);
+  showResult(true, "Admin assignat", `${email} -> ${slug}`);
+  document.getElementById("adminAssignForm").reset();
+  await loadSuperAdminData();
+});
