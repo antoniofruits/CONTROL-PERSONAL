@@ -18,7 +18,11 @@ let currentAdminCompanyName = "";
 let cancelBulkRequested = false;
 let activeBulkJobId = localStorage.getItem("agrocheck_active_bulk_job") || "";
 let bulkPollTimer = null;
-const PRIMARY_ADMIN_EMAIL = "admin@antoniofruits.com";
+const PRIMARY_ADMIN_EMAILS = [
+  "admin@antoniofruits.com",
+  "admin@jordifruits.com"
+];
+
 
 function updateClock() {
   const now = new Date();
